@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT
+---
+# tasks/verify-attestation.yml
+#
+# Reusable, end to end: verify a file against its GitHub Artifact Attestation. This is the
+# counterpart of verify-signing-keys.yml for projects that publish build provenance instead of
+# GPG signatures. The task fetches the attestation bundle itself, verifies the file, and cleans up.
+# Include it with:
+#
+#   verify_file_path:        file to verify, already downloaded. Must be the exact file that will be
+#                            installed, so the caller downloads it, not this task.
+#   verify_repo:             owner/repo the attestation must name, e.g. astral-sh/uv
+#   verify_signer_workflow:  optional owner/repo/path of the workflow that must have signed it,
+#                            e.g. astral-sh/uv/.github/workflows/release.yml
+#   verify_bundle_url:       optional direct URL of the attestation bundle (.sigstore.json). When
+#                            empty, the bundle is fetched from GitHub's attestations API by the
+#                            sha256 of verify_file_path (without gh auth: 60 requests an hour per IP).
+#
+# `gh attestation verify --bundle` checks the bundle offline: it recomputes the digest of the file,
+# validates the signature chain against Sigstore's trusted root, and enforces the repo and workflow
+# above. The bundle is evidence, not a trust anchor, a wrong bundle makes verification fail.
+# It needs no GitHub login. The environment below removes any token and any stored login, and keeps
+# gh's config and cache inside a private (0700) directory that is removed afterwards. This is only
+# housekeeping; credentials should not be used outside of trusted hosts.
+#
+# https://cli.github.com/manual/gh_attestation_verify
+# https://docs.github.com/en/rest/users/attestations
+
+- name: Create attestation staging directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: verify-attestation.
+  register: verify_stage
+
+- name: Fetch and verify the attestation
+  vars:
+    verify_bundle_path: "{{ verify_stage.path }}/attestation.sigstore.json"
+  block:
+    - name: Download attestation bundle (direct URL)
+      ansible.builtin.get_url:
+        url: "{{ verify_bundle_url }}"
+        dest: "{{ verify_bundle_path }}"
+        mode: '0600'
+      when: verify_bundle_url | default('') | length > 0
+
+    - name: Fetch attestation bundle by file digest
+      when: verify_bundle_url | default('') | length == 0
+      block:
+        - name: Hash the file to verify
+          ansible.builtin.stat:
+            path: "{{ verify_file_path }}"
+            get_checksum: true
+            checksum_algorithm: sha256
+          register: verify_file_stat
+
+        - name: Fetch attestations by digest
+          ansible.builtin.uri:
+            url: "https://api.github.com/repos/{{ verify_repo }}/attestations/sha256:{{ verify_file_stat.stat.checksum }}"
+            headers:
+              Accept: application/vnd.github+json
+            return_content: true
+          register: verify_attestations
+
+        # gh reads one bundle per line (JSON Lines), which is how the API's list is written out.
+        - name: Write attestation bundle(s)
+          ansible.builtin.copy:
+            content: "{{ verify_attestations.json.attestations | map(attribute='bundle') | map('to_json') | join('\n') }}\n"
+            dest: "{{ verify_bundle_path }}"
+            mode: '0600'
+
+    - name: Verify attestation (offline bundle)
+      ansible.builtin.command:
+        argv: >-
+          {{
+              ['gh', 'attestation', 'verify', verify_file_path, '--bundle', verify_bundle_path,
+              '--repo', verify_repo]
+              + (['--signer-workflow', verify_signer_workflow]
+              if verify_signer_workflow | default('') | length > 0 else [])
+          }}
+      # https://cli.github.com/manual/gh_help_environment
+      # https://specifications.freedesktop.org/basedir/latest/
+      environment:
+        GH_TOKEN: ""
+        GITHUB_TOKEN: ""
+        GH_PROMPT_DISABLED: "1"
+        GH_NO_UPDATE_NOTIFIER: "1"
+        GH_CONFIG_DIR: "{{ verify_stage.path }}"
+        XDG_CACHE_HOME: "{{ verify_stage.path }}"
+        XDG_STATE_HOME: "{{ verify_stage.path }}"
+        XDG_DATA_HOME: "{{ verify_stage.path }}"
+      register: verify_attestation_result
+      changed_when: false
+      failed_when: false
+
+    - name: Assert attestation verified
+      ansible.builtin.assert:
+        that: verify_attestation_result.rc == 0
+        fail_msg: >-
+          ATTESTATION VERIFICATION FAILED for {{ verify_file_path }}
+          (repo {{ verify_repo }}, workflow {{ verify_signer_workflow | default('any') }}):
+          {{ verify_attestation_result.msg | default('') }}
+          {{ verify_attestation_result.stderr | default('') }}
+          {{ verify_attestation_result.stdout | default('') }}
+        success_msg: "OK {{ verify_file_path }} attested by {{ verify_signer_workflow | default(verify_repo) }}"
+
+  always:
+    - name: Remove attestation staging directory
+      ansible.builtin.file:
+        path: "{{ verify_stage.path }}"
+        state: absent

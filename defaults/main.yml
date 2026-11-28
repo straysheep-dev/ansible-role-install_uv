@@ -1,3 +1,44 @@
 # SPDX-License-Identifier: MIT
 ---
-# defaults file for role_name
+# defaults file for install_uv
+
+# The uv release to install. Two modes:
+#
+# - Pinned (default): uv_version, uv_attestation_id and uv_sha256 change together, and only after
+#   the new release has been downloaded and its build attestation verified. Use
+#   files/bump-version.sh, which does the verification and prints this block for review.
+#   The role fails before changing anything if any of them are missing or malformed.
+# - Latest: set uv_version to "latest". The role resolves the newest release from GitHub's release
+#   metadata at run time, takes its sha256 from there and fetches the attestation by that digest.
+#   uv_attestation_id and uv_sha256 are then ignored. There is no reviewed digest, so the only
+#   trust anchor is uv_repo + uv_signer_workflow below, and every run can move hosts to a newer
+#   release. It makes two unauthenticated GitHub API calls per run (anonymous limit: 60 an hour
+#   per source IP). Pinned mode makes none.
+
+# uv release tag (no leading "v"), e.g. "1.2.3", or "latest".
+uv_version: "0.13.8"
+
+# Pinned mode only. Numeric ID of the GitHub Artifact Attestation bundle for this release. Find it in the
+# attestation link on the release page, https://github.com/astral-sh/uv/attestations
+# (.../attestations/<id>). A single bundle covers every artifact in the release. A wrong ID
+# cannot make a bad archive pass, the verification simply fails.
+uv_attestation_id: "66798294"
+
+# Pinned mode only. sha256 of the release archive per CPU architecture, as reported by
+# ansible_facts['architecture']. Only the entry for the target host's architecture is used.
+# get_url refuses a mismatching file.
+uv_sha256:
+  x86_64: "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91"
+  aarch64: "74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585"
+
+# Source repository and signing workflow that the attestation must name. The verification fails
+# if the archive was attested by any other repository or workflow, including a different workflow
+# in the same repository. If upstream renames the workflow, verification fails until this is updated.
+uv_repo: "astral-sh/uv"
+uv_signer_workflow: "astral-sh/uv/.github/workflows/release.yml"
+
+# Directory the binaries are installed to, and which files from the archive to install.
+uv_install_dir: "/usr/local/bin"
+uv_binaries:
+  - uv
+  - uvx

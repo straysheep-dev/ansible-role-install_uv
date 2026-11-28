@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+---
+# molecule/default/requirements.yml
+
+# Roles molecule needs that are not this role. prepare.yml uses install_gh to provide the gh CLI,
+# which the role requires to verify the uv build attestation.
+# https://docs.ansible.com/projects/ansible/latest/galaxy/user_guide.html#installing-multiple-roles-from-a-file
+roles:
+  - name: straysheep_dev.install_gh
+    src: git+https://github.com/straysheep-dev/ansible-role-install_gh.git
+    version: main

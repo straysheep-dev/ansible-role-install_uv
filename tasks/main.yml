@@ -1,3 +1,7 @@
 # SPDX-License-Identifier: MIT
 ---
-# tasks file for role_name
+# tasks file for install_uv
+
+- name: Install uv (Linux)
+  ansible.builtin.include_tasks: install.yml
+  when: ansible_facts['system'] == "Linux"

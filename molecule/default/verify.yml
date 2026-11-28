@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+---
+# molecule/default/verify.yml
+
+# Ther verify.yml file is an optional molecule task that can run
+# checks to confrim the applied configuration works as expected.
+# For example, checking that a web server is running and responds.
+# https://docs.ansible.com/projects/molecule/workflow/?h=#verify
+
+# Only what a successful converge does not already prove. The role's own tasks fail on a bad
+# checksum, a failed attestation, a missing file or a wrong owner/mode, so those are not repeated.
+
+- name: Verify
+  hosts: all
+  gather_facts: true
+  tasks:
+    # The one thing converge never does: execute what it installed.
+    - name: Verify uv and uvx run
+      ansible.builtin.command:
+        cmd: "{{ item }} --version"
+      register: uv_version_check
+      changed_when: false
+      loop:
+        - uv
+        - uvx
+
+    - name: Assert uv and uvx report a version
+      ansible.builtin.assert:
+        that: item.stdout | length > 0
+        fail_msg: "{{ item.item }} --version returned no output"
+        success_msg: "{{ item.stdout }}"
+      loop: "{{ uv_version_check.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # The role's cleanup is in an `always:` block, which cannot fail the play if it removes nothing.
+    - name: Find leftover staging directories
+      ansible.builtin.find:
+        paths: /tmp
+        patterns:
+          - 'uv-install.*'
+          - 'verify-attestation.*'
+        file_type: directory
+      register: uv_stage_leftovers
+
+    - name: Assert the staging directory was removed
+      ansible.builtin.assert:
+        that: uv_stage_leftovers.matched == 0
+        fail_msg: "staging directories left behind: {{ uv_stage_leftovers.files | map(attribute='path') | list }}"
+        success_msg: "no staging directories left behind"

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: MIT
+---
+# molecule/default/prepare.yml
+
+# Configure testing resources and install dependencies ahead of converge.yml.
+# https://docs.ansible.com/projects/molecule/workflow/?h=prepare+yml#actions
+
+- name: Prepare
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Update package cache
+      ansible.builtin.package:
+        update_cache: true
+      when: ansible_facts['os_family'] == 'Debian'
+      become: true
+      become_method: ansible.builtin.sudo
+
+    # unarchive (remote_src) needs tar, and the release archive is gzip.
+    - name: Install archive tools
+      ansible.builtin.package:
+        name:
+          - tar
+          - gzip
+        state: present
+      become: true
+      become_method: ansible.builtin.sudo
+
+    # The gh CLI is the verifier. install_gh is fetched by molecule/default/requirements.yml.
+    - name: Install the gh CLI
+      ansible.builtin.include_role:
+        name: straysheep_dev.install_gh

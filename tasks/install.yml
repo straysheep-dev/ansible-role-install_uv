@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: MIT
+---
+# install_uv/tasks/install.yml
+#
+# Install uv: a pinned release (default), or the latest release (uv_version: latest).
+# In both modes the archive is checked against a sha256 (get_url) and against its GitHub Artifact
+# Attestation (verify-attestation.yml, via the gh CLI and a downloaded bundle, with no GitHub login)
+# before anything is extracted or installed.
+#
+#   pinned: sha256 and the attestation bundle come from defaults/main.yml (reviewed at bump time)
+#   latest: sha256 comes from GitHub's release metadata and the bundle from GitHub's attestations
+#           API (resolve-latest.yml). The pinned repo and workflow are the only trust anchor.
+#
+# https://github.com/astral-sh/uv/releases
+
+# We use set_fact here on a new variable since variables names differ pending 'latest' vs pinned.
+# After this, uv_target_version / uv_target_digest are the release and archive sha256 to install.
+- name: Use the pinned uv release
+  ansible.builtin.set_fact:
+    uv_target_version: "{{ uv_version }}"
+    uv_target_digest: "{{ uv_sha256[uv_arch] }}"
+  when: uv_version != 'latest'
+
+- name: Resolve the latest uv release
+  ansible.builtin.include_tasks: resolve-latest.yml
+  when: uv_version == 'latest'
+
+# "uv 1.2.3 (abcdef0 2026-01-01)" -> "1.2.3". Empty when uv is not installed.
+- name: Get the installed uv version
+  ansible.builtin.command:
+    argv:
+      - "{{ uv_install_dir }}/uv"
+      - --version
+  register: uv_installed
+  changed_when: false
+  failed_when: false
+
+- name: Set the installed uv version
+  ansible.builtin.set_fact:
+    uv_installed_version: "{{ uv_installed.stdout | default('') | regex_findall('^uv ([0-9.]+)') | first | default('') }}"
+
+- name: Download, verify and install uv
+  when: uv_installed_version != uv_target_version
+  vars:
+    # Defined here, next to the tempfile task that registers uv_stage, since it depends on it.
+    uv_archive_path: "{{ uv_stage.path }}/{{ uv_archive_name }}"
+  block:
+    # Private (0700) per-run directory, so nothing predictable sits in a shared temp dir.
+    - name: Create staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: uv-install.
+      register: uv_stage
+
+    - name: Download uv release archive
+      ansible.builtin.get_url:
+        url: "{{ uv_release_url }}/{{ uv_archive_name }}"
+        dest: "{{ uv_archive_path }}"
+        checksum: "sha256:{{ uv_target_digest }}"
+        mode: '0600'
+
+    # Pinned: download the bundle from the pinned attestation ID. Latest: no URL, so the task
+    # fetches it from GitHub's attestations API by the digest of the archive downloaded above.
+    - name: Verify uv build attestation
+      ansible.builtin.include_tasks: verify-attestation.yml
+      vars:
+        verify_file_path: "{{ uv_archive_path }}"
+        verify_repo: "{{ uv_repo }}"
+        verify_signer_workflow: "{{ uv_signer_workflow }}"
+        verify_bundle_url: "{{ '' if uv_version == 'latest' else uv_attestation_url }}"
+
+    - name: Create extraction directory
+      ansible.builtin.file:
+        path: "{{ uv_stage.path }}/extract"
+        state: directory
+        mode: '0700'
+
+    # The archive holds one top-level directory (uv-<triple>/) containing the binaries.
+    - name: Extract uv release archive
+      ansible.builtin.unarchive:
+        src: "{{ uv_archive_path }}"
+        dest: "{{ uv_stage.path }}/extract"
+        remote_src: true
+        extra_opts:
+          - --strip-components=1
+
+    - name: Install uv binaries
+      ansible.builtin.copy:
+        src: "{{ uv_stage.path }}/extract/{{ item }}"
+        dest: "{{ uv_install_dir }}/{{ item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+      loop: "{{ uv_binaries }}"
+      become: true
+      become_method: ansible.builtin.sudo
+
+  always:
+    - name: Remove staging directory
+      ansible.builtin.file:
+        path: "{{ uv_stage.path }}"
+        state: absent
+      when: (uv_stage | default({})).path | default('') | length > 0

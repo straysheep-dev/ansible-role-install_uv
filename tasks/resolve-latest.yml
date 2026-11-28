@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+---
+# install_uv/tasks/resolve-latest.yml
+#
+# Latest mode (uv_version: latest). Resolve the newest release and the sha256 of this host's archive
+# from GitHub's release metadata, with no need to auth into gh. The digest is only used to fetch the
+# attestation and to check the download, the attestation verification is what establishes trust when
+# using 'latest'.
+# https://docs.github.com/en/rest/releases/releases#get-the-latest-release
+
+- name: Query the latest uv release
+  ansible.builtin.uri:
+    url: "{{ uv_api_url }}/releases/latest"
+    headers:
+      Accept: application/vnd.github+json
+    return_content: true
+  register: uv_latest_release
+
+# releases/latest skips drafts and pre-releases. Each asset carries "digest": "sha256:<hex>".
+- name: Resolve the latest uv release tag and archive digest
+  ansible.builtin.set_fact:
+    uv_target_version: "{{ uv_latest_release.json.tag_name | default('') }}"
+    uv_target_digest: >-
+      {{ (uv_latest_release.json.assets | default([])
+          | selectattr('name', 'equalto', uv_archive_name)
+          | map(attribute='digest') | list | first | default(''))
+          | regex_replace('^sha256:', '')
+      }}
+
+# These values build a download URL and file names, so we check them here before use.
+- name: Assert the latest release resolved cleanly
+  ansible.builtin.assert:
+    that:
+      - uv_target_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+      - uv_target_digest is match('^[a-f0-9]{64}$')
+    fail_msg: >-
+      Could not resolve a release tag and sha256 for {{ uv_archive_name }} from
+      {{ uv_api_url }}/releases/latest (tag '{{ uv_target_version }}', digest '{{ uv_target_digest }}').
+    success_msg: "Latest uv is {{ uv_target_version }}"
