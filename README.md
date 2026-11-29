@@ -7,8 +7,8 @@ Installs [uv](https://github.com/astral-sh/uv) from its GitHub release on Linux 
 
 Before anything is extracted, the archive must pass two checks:
 
-1. Its sha256 (`get_url` refuses a mismatch): pinned in defaults, or from GitHub's release metadata in latest mode.
-2. Its [GitHub Artifact Attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), via `gh attestation verify --bundle`. This proves it was built by `astral-sh/uv`'s release workflow, and needs no GitHub login ([Trust model](#trust-model)).
+1. The sha256sums (`get_url` refuses a mismatch): pinned in defaults, or from GitHub's release metadata in latest mode.
+2. [GitHub Artifact Attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), via `gh attestation verify --bundle`. This proves it was built by `astral-sh/uv`'s release workflow, and does not require auth-ing to GitHub to obtain.
 
 > [!NOTE]
 > 1. To initialize submodules in this role, do: `git submodule update --init --recursive`
@@ -95,8 +95,8 @@ Example Playbook
         uv_version: "1.2.3"
         uv_attestation_id: "12345678"
         uv_sha256:
-          x86_64: "<64 hex characters from bump-version.sh>"
-          aarch64: "<64 hex characters from bump-version.sh>"
+          x86_64: "<sha256sum from bump-version.sh>"
+          aarch64: "<sha256sum from bump-version.sh>"
 ```
 
 For the newest release instead (see [Latest mode](#latest-mode)), set `uv_version: latest` and omit the other three.
