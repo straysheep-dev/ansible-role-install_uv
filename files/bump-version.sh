@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
+# Assisted-by: Claude:claude-sonnet-5-5
 #
 # files/bump-version.sh <uv-version> <attestation-id>
 #
