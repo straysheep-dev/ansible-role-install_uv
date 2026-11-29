@@ -29,6 +29,5 @@ galaxy_info:
     - tools
     - uv
 
-# No role dependencies. install_gh must run first, see the README.
 dependencies:
   - "straysheep_dev.install_gh"
